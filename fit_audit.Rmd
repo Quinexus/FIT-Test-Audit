@@ -1,0 +1,439 @@
+---
+title: "FIT Test Audit"
+author: "Jovan Xavier"
+output: 
+  beamer_presentation:
+    slide_level: 2
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+```
+
+```{r, include=FALSE}
+library(tidyverse)
+
+fit_data <- read.csv("FIT Test Audit EXPORT.csv", row.names = "X")
+symptomatic_fit_data <- fit_data %>% filter(audit_no <= 280) %>% filter(clinician != "#VALUE!")
+symptomatic_fit_data
+```
+
+
+Data collected from clinician ordered "symptomatic" FIT tests from the period:
+
+1st April 2025 - 30th September 2025
+
+Total of 279 patients data was collected and analysed
+
+
+# Patient Demographics
+
+## Gender
+
+```{r}
+gender_counts <- symptomatic_fit_data$gender %>% table()
+gender_counts <- table(symptomatic_fit_data$gender)
+pie(
+  gender_counts,
+  labels = paste0(names(gender_counts), " (", gender_counts, ")"),
+  col = c("#0072B2", "#E69F00", "#999999"),
+  radius = 0.5
+)
+```
+
+
+## Ages
+
+Median age = 57
+Mean age = 57.66308
+
+```{r}
+median_age <- median(symptomatic_fit_data$age)
+average_age <- mean(symptomatic_fit_data$age)
+
+symptomatic_fit_data %>% ggplot() +
+  geom_histogram(aes(x = age), breaks = seq(15, 100, by=5)) + 
+  geom_vline(aes(xintercept = average_age))
+  scale_x_continuous(breaks = seq(0, 100, by=5)) 
+```
+
+# Fit Values
+
+
+```{r}
+df <- symptomatic_fit_data %>%
+  mutate(
+    fit_num = as.numeric(fit_value),
+    fit_plot = case_when(
+      fit_num == 2   ~ 1.9,   # represents "<2"
+      fit_num == 200 ~ 210,   # represents ">200"
+      TRUE ~ fit_num
+    )
+  )
+
+ggplot(df, aes(x = "", y = fit_plot)) +
+  geom_violin(trim = TRUE) +
+  geom_hline(yintercept = 10, linetype = "dashed") +
+  scale_y_continuous(
+    trans = "log10",
+    breaks = c(2, 5, 10, 20, 50, 100, 200),
+    labels = c("<2", "5", "10", "20", "50", "100", ">200")
+  ) +
+  labs(x = NULL, y = "FIT (µg Hb/g, log10)") +
+  theme_minimal() +
+  theme(axis.text.x = element_blank(), axis.ticks.x = element_blank())
+
+```
+
+ 
+# Symptom Proportion
+
+```{r}
+# Select required data
+required_symptom_columns <- c("abdo_mass", "bowel_habit_change", "weight_loss", "abdo_pain", "rectal_bleeding", "anaemia", "iron_deficiency", "rectal_sx")
+proportions_positive_table <- symptomatic_fit_data %>% select(all_of(required_symptom_columns))
+
+# Get proportions positive for required columns
+proportions_positive <- apply(proportions_positive_table, 2, function(x) {
+  table_proportions <- table(x)
+  proportion <- table_proportions["TRUE"] / (table_proportions["FALSE"] + table_proportions["TRUE"])
+  return(proportion)
+})
+names(proportions_positive) <- required_symptom_columns 
+
+# Get data regarding proporition anaemic that are iron deficient
+anaemic <- symptomatic_fit_data %>% filter(anaemia == "TRUE")
+table_anaemic <- table(anaemic$iron_deficiency)
+proportion_iron_deficiency <- table_anaemic["TRUE"]/(table_anaemic["TRUE"] + table_anaemic["FALSE"])
+
+# Get proprotion with no symptoms
+asymptomatic_count <- 0
+for (i in 1:nrow(proportions_positive_table)) {
+  if(all(proportions_positive_table[i,] == FALSE)) {
+    asymptomatic_count <- asymptomatic_count + 1
+  }
+}
+proportion_asymptomatic <- asymptomatic_count/nrow(proportions_positive_table)
+proportions_positive["asymptomatic"] <- proportion_asymptomatic
+
+# Combine and plot
+proportions_positive_df <- data.frame(symptom = names(proportions_positive), proportion = proportions_positive)
+order_df <- proportions_positive_df %>% arrange(desc(proportion))
+
+ord <- order_df$symptom
+ord <- ord[ord != "asymptomatic" & ord != "anaemia" & ord != "iron_deficiency"]
+ord <- c(ord, "anaemia", "iron_deficiency", "asymptomatic") 
+
+proportions_positive_df %>%
+  mutate(symptom = factor(symptom, levels = ord)) %>%
+  ggplot(aes(x = symptom, y = proportion * 100)) +
+  geom_col() +
+  labs(x = "Symptom", y = "Percentage")
+```
+
+
+# Cancer Occurance & FIT Positivity
+
+```{r, include=FALSE}
+symptomatic_fit_data$crc_cancer_diagnosed %>% sum()
+symptomatic_fit_data$abnormal %>% table()
+```
+
+
+Out of 279 patients:
+
+- 31 had an abnormal FIT result
+- 2 Patients went on to be diagnosed with cancer
+
+
+## By Gender
+
+```{r}
+symptomatic_fit_data %>%
+  mutate(crc_cancer_diagnosed = as.logical(crc_cancer_diagnosed)) %>%
+  group_by(gender) %>%
+  summarise(
+    mean_age = mean(age, na.rm = TRUE),
+    fit_positive_rate = mean(abnormal == "Abnormal", na.rm = TRUE),
+    cancer_rate = mean(crc_cancer_diagnosed, na.rm = TRUE)
+  )
+
+```
+
+## Plot FIT positivity by Gender
+
+```{r}
+ggplot(symptomatic_fit_data, aes(x = gender, fill = abnormal)) +
+  geom_bar(position = "fill") +
+  labs(y = "Proportion", fill = "FIT Result")
+
+```
+
+## By Age
+
+```{r}
+symptomatic_fit_data %>%
+  mutate(
+    age_group = cut(
+      age,
+      breaks = c(0, 39, 49, 59, 69, 79, Inf),
+      labels = c("<40", "40–49", "50–59", "60–69", "70–79", "80+"),
+      right = TRUE
+    ),
+    crc_cancer_diagnosed = as.logical(crc_cancer_diagnosed)
+  ) %>%
+  group_by(age_group) %>%
+  summarise(
+    n = n(),
+    fit_positive_rate = mean(abnormal == "Abnormal", na.rm = TRUE),
+    cancer_rate = mean(crc_cancer_diagnosed, na.rm = TRUE)
+  ) %>%
+  arrange(age_group)
+```
+
+## Plot FIT positivity by Age
+
+```{r}
+symptomatic_fit_data %>%
+  mutate(
+    age_group = cut(
+      age,
+      breaks = c(0, 39, 49, 59, 69, 79, Inf),
+      labels = c("<40", "40–49", "50–59", "60–69", "70–79", "80+"),
+      right = TRUE
+    )
+  ) %>%
+  ggplot(aes(x = age_group, fill = abnormal)) +
+  geom_bar(position = "fill") +
+  labs(
+    title = "FIT Result by Age Group",
+    x = "Age Group",
+    y = "Proportion",
+    fill = "FIT Result"
+  ) +
+  theme_minimal(base_size = 12)
+
+```
+
+
+# Adherence to NICE guidelines
+
+## NICE Guidelines
+
+Quantitative faecal immunochemical testing (FIT) using HM‑JACKarc or OC‑Sensor is recommended to guide referral for suspected colorectal cancer in adults:
+
+- with an abdominal mass, or
+- with a change in bowel habit, or
+- with iron-deficiency anaemia, or
+- aged 40 and over with unexplained weight loss and abdominal pain, or
+- aged under 50 with rectal bleeding and either of the following unexplained symptoms:
+    - abdominal pain
+    - weight loss, or
+- aged 50 and over with any of the following unexplained symptoms:
+    - rectal bleeding
+    - abdominal pain
+    - weight loss, or
+- aged 60 and over with anaemia even in the absence of iron deficiency.
+    
+## Adherence
+    
+```{r}
+adherence <- 0
+non_adherent <- c()
+
+for (i in 1:nrow(symptomatic_fit_data)) {
+  patient <- symptomatic_fit_data[i,]
+  pt_adherent <- FALSE
+  
+  if(patient$abdo_mass) pt_adherent <- TRUE
+  else if(patient$bowel_habit_change) pt_adherent <- TRUE
+  else if(patient$anaemia && patient$iron_deficiency) pt_adherent <- TRUE
+  else if(patient$age>=40 && patient$weight_loss && patient$abdo_pain) pt_adherent <- TRUE
+  else if(patient$age<50 && patient$rectal_bleeding && (patient$abdo_pain || patient$weight_loss)) pt_adherent <- TRUE
+  else if(patient$age>=50 && (patient$rectal_bleeding || patient$abdo_pain || patient$weight_loss)) pt_adherent <- TRUE
+  else if(patient$age>60 && patient$anaemia) pt_adherent <- TRUE
+  else pt_adherent <- FALSE
+  
+  if(pt_adherent == TRUE) adherence <- adherence + 1
+  else non_adherent <- c(non_adherent, patient$audit_no)
+}
+
+adherence_rate <- adherence/nrow(symptomatic_fit_data)
+```
+
+Adherence rate = 69.5%
+
+## Reasons for non-adherence
+
+```{r}
+non_adherent_fit <- symptomatic_fit_data %>% filter(audit_no %in% non_adherent)
+
+non_adherence_causes <- data.frame(
+  cause = c(
+    "Isolated abdominal pain / bloating",
+    "Isolated non–iron deficient anaemia (younger patient)",
+    "Isolated rectal bleeding",
+    "Anal pain (± rectal bleeding)",
+    "Back pain",
+    "None discussed",
+    "Reflux",
+    "Non-anaemic iron-deficiency",
+    "Other blood concerns",
+    "Family history",
+    "Previously declined bowel screening",
+    "Fatigue / weight loss",
+    "Change in appetite"
+  ),
+  count = c(15, 12, 11, 2, 1, 10, 10, 6, 5, 4, 1, 6, 1)
+) %>% arrange(desc(count))
+
+non_adherence_causes %>%
+  ggplot(aes(x = reorder(cause, count), y = count)) +
+  geom_bar(stat = "identity", fill = "steelblue") +
+  coord_flip() +
+  labs(
+    title = "Causes of Non-Adherence to NICE FIT Referral Criteria",
+    x = NULL,
+    y = "Number of Patients"
+  ) +
+  theme_minimal(base_size = 12)
+```
+
+## Adherence by clinician
+
+```{r}
+clinician_summary <- symptomatic_fit_data %>%
+  mutate(adherent = audit_no %in% non_adherent) %>%
+  group_by(clinician) %>%
+  summarise(
+    total_cases = n(),
+    non_adherent_cases = sum(adherent == FALSE),
+    non_adherence_rate = mean(adherent == FALSE)
+  ) %>%
+  filter(total_cases >= 10) %>%                    # exclude small sample sizes
+  arrange(desc(non_adherence_rate))
+
+ggplot(clinician_summary, aes(x = reorder(clinician, non_adherence_rate),
+                              y = non_adherence_rate * 100)) +
+  geom_col(fill = "#0072B2", width = 0.7) +
+  geom_text(aes(label = sprintf("%.1f%%", non_adherence_rate * 100)),
+            hjust = -0.1, size = 3.5) +
+  coord_flip() +
+  labs(
+    title = "Clinician Non-Adherence Rate (NICE FIT Criteria)",
+    subtitle = "ANONYMISED CLINICIAN INITIALS, only clinicians that saw more than 10 patients included",
+    x = NULL,
+    y = "Non-Adherence Rate (%)"
+  ) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05)), limits = c(0, 100)) +
+  theme_minimal(base_size = 12) +
+  theme(
+    panel.grid.major.y = element_blank(),
+    axis.text.y = element_text(size = 10)
+  )
+```
+
+
+# FIT performance
+
+Included two more patients who had the cancer diagnosis added in the last 6 months
+
+## Odds ratio
+
+```{r}
+cancer_cohort <- fit_data %>% filter(crc_cancer_diagnosed) %>% filter(!screening_or_emergency)
+
+fit_positive_cohort <- fit_data %>% filter(!crc_cancer_diagnosed) %>% filter(abnormal == "Abnormal")
+
+normal_cohort <- fit_data %>% filter(!crc_cancer_diagnosed) %>% filter(abnormal == "Normal")
+
+# required_symptom_columns <- c("abdo_mass", "bowel_habit_change", "weight_loss", "abdo_pain", "rectal_bleeding", "anaemia", "iron_deficiency", "rectal_sx")
+
+required_symptom_columns <- c("bowel_habit_change", "abdo_pain", "rectal_bleeding", "anaemia", "iron_deficiency")
+
+OR_numbers <- function(cohort) {
+  symptom_colSums <- cohort %>% select(all_of(required_symptom_columns)) %>% colSums()
+  return(list(total = nrow(cohort), counts = symptom_colSums))
+}
+
+OR_calculation <- function(case, control, required_symptom_columns, z = 1.96, cc = 0.5) {
+  # Expect OR_numbers() to return a list with:
+  #   $counts = named numeric vector of successes for each symptom
+  #   $total  = total number of observations
+  case_data    <- OR_numbers(case)
+  control_data <- OR_numbers(control)
+
+  # Helper to compute OR + CI for one 2x2
+  or_ci_one <- function(a, b, c, d, z, cc) {
+    # Apply continuity correction only if any cell is 0
+    if (any(c(a, b, c, d) == 0, na.rm = TRUE)) {
+      a <- a + cc; b <- b + cc; c <- c + cc; d <- d + cc
+    }
+    or <- (a * d) / (b * c)
+    se_log_or <- sqrt(1 / a + 1 / b + 1 / c + 1 / d)
+    lcl <- exp(log(or) - z * se_log_or)
+    ucl <- exp(log(or) + z * se_log_or)
+    c(OR = or, CI_low = lcl, CI_up = ucl)
+  }
+
+  out <- lapply(required_symptom_columns, function(sym) {
+    a <- as.numeric(case_data$counts[[sym]])                  # cases w/ symptom
+    b <- as.numeric(control_data$counts[[sym]])               # controls w/ symptom
+    c <- as.numeric(case_data$total)   - a                    # cases w/o symptom
+    d <- as.numeric(control_data$total) - b                   # controls w/o symptom
+
+    vals <- or_ci_one(a, b, c, d, z, cc)
+    data.frame(test = sym, OR = vals["OR"], CI_low = vals["CI_low"], CI_up = vals["CI_up"])
+  })
+
+  do.call(rbind, out)
+}
+
+odds_ratios <- OR_calculation(cancer_cohort, normal_cohort, required_symptom_columns)
+
+odds_ratios %>% ggplot(aes(x = test, y = OR)) +
+  geom_point() +
+  geom_errorbar(aes(ymin = CI_low, ymax = CI_up), width = 0.15) +
+  geom_hline(yintercept = 1, linetype = 2) +
+  coord_flip() +
+  scale_y_log10() +
+  labs(y = "Odds Ratio (log scale)", x = NULL)
+```
+
+## Cancer detection
+
+```{r}
+tab <- table(symptomatic_fit_data$abnormal == "Abnormal", symptomatic_fit_data$crc_cancer_diagnosed)
+names(dimnames(tab)) <- c("FIT_Positive", "Cancer")
+tab
+
+TP <- tab["TRUE","TRUE"]
+FP <- tab["TRUE","FALSE"]
+FN <- tab["FALSE","TRUE"]
+TN <- tab["FALSE","FALSE"]
+
+PPV <- TP / (TP + FP)
+NPV <- TN / (TN + FN)
+Sensitivity <- TP / (TP + FN)
+Specificity <- TN / (TN + FP)
+
+# data.frame(PPV, NPV, Sensitivity, Specificity)
+```
+
+- PPV = 0.0645
+- NPV = 1
+- Sensitivity = 1
+- Specificity = 0.8953
+
+
+
+
+
+
+
+
+
+
+
+
+
